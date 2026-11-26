@@ -185,6 +185,14 @@ td button { padding: 0; border: 0; color: var(--blue); background: transparent; 
 .coverage-scatter canvas { display: block; width: min(100%, 360px); height: auto; margin-inline: auto; pointer-events: none; }
 .analysis-grid { fill: none; stroke: var(--line); stroke-width: 1; }
 .curve-line { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.receiver-rate-dots { stroke-width: 2; stroke-linecap: round; opacity: .8; }
+.receiver-rate-axis { fill: var(--muted); font: 9px var(--mono); }
+.receiver-rate-time { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding: 0 9px; color: var(--muted); font: 10px var(--mono); }
+.station-detail-button { margin-top: 7px; }
+.receiver-diagnostics details, details.receiver-diagnostics { border-bottom: 1px solid var(--line); }
+.receiver-diagnostics summary { padding: 6px 12px; color: var(--blue); font-size: 12px; }
+.receiver-diagnostics svg { display: block; width: 100%; }
+.receiver-diagnostics select { max-width: 100%; }
 .curve-gap { stroke-dasharray: 3 3; opacity: .55; }
 .analysis-caption { padding: 4px 9px 8px; color: var(--muted); font-size: 11px; }
 

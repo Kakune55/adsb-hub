@@ -61,7 +61,7 @@ function trailData(tracks) {
   return collection(features);
 }
 
-function receiverData(lon, lat) {
+function receiverData(lon, lat, name) {
   const radians = Math.PI / 180;
   const phi = lat * radians;
   const rings = [50, 100, 200].flatMap((km) => {
@@ -74,7 +74,7 @@ function receiverData(lon, lat) {
     });
     return [feature('LineString', coordinates), feature('Point', coordinates[8], { radiusLabel: `${km} km` })];
   });
-  return collection([...rings, feature('Point', [lon, lat], { label: '接收基站' })]);
+  return collection([...rings, feature('Point', [lon, lat], { label: name || '接收基站' })]);
 }
 
 function nearestSample(map, cursor, history, hits) {
@@ -148,7 +148,28 @@ function towerImage() {
   return ctx.getImageData(0, 0, 40, 40);
 }
 
-function addRadarLayers(map, sources, icon, tower) {
+function antennaImage() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 56;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(2, 2);
+  ctx.fillStyle = '#17334a';
+  ctx.strokeStyle = '#9cdcfe';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(14, 14, 12, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineCap = 'round';
+  ctx.stroke(new Path2D('M11 20h6 M10 20l4-9 4 9 M14 11v9 M10 8q-3 3 0 6 M18 8q3 3 0 6 M8 6q-5 5 0 10 M20 6q5 5 0 10'));
+  ctx.fillStyle = '#e0f3ff';
+  ctx.beginPath();
+  ctx.arc(14, 10, 1.6, 0, 2 * Math.PI);
+  ctx.fill();
+  return ctx.getImageData(0, 0, 56, 56);
+}
+
+function addRadarLayers(map, sources, icon, tower, antenna) {
   for (const [id, data] of Object.entries(sources)) map.addSource(id, { type: 'geojson', data });
   map.addLayer({ id: 'airport-runways', source: 'airport-runways', type: 'symbol', minzoom: 11,
     layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 13,
@@ -178,8 +199,6 @@ function addRadarLayers(map, sources, icon, tower) {
     layout: { 'text-field': ['get', 'radiusLabel'], 'text-font': ['Noto Sans Regular'], 'text-size': 12,
       'text-overlap': 'cooperative', 'text-ignore-placement': true },
     paint: { 'text-color': '#b9ddff', 'text-halo-color': '#101a2b', 'text-halo-width': 1.5 } });
-  map.addLayer({ id: 'receiver', source: 'receiver', type: 'circle', filter: ['all', isPoint, ['has', 'label']],
-    paint: { 'circle-color': '#509ce8', 'circle-stroke-color': '#cce7ff', 'circle-stroke-width': 2, 'circle-radius': 5 } });
   map.addLayer({ id: 'last-known', source: 'last-known', type: 'circle',
     paint: { 'circle-color': '#182638', 'circle-stroke-color': '#ffc875', 'circle-stroke-width': 2, 'circle-radius': 7 } });
   map.addLayer({ id: 'chart-point', source: 'chart-point', type: 'circle',
@@ -205,14 +224,17 @@ function addRadarLayers(map, sources, icon, tower) {
       'symbol-sort-key': ['get', 'selected'], 'icon-size': ['case', ['==', ['get', 'selected'], 1], 1, .85] },
     paint: { 'icon-color': ['get', 'color'], 'icon-halo-width': 1,
       'icon-halo-color': ['case', ['==', ['get', 'selected'], 1], '#f2f5fb', '#07111d'] } });
+  map.addImage('receiver-antenna', antenna, { pixelRatio: 2 });
+  map.addLayer({ id: 'receiver', source: 'receiver', type: 'symbol', filter: ['all', isPoint, ['has', 'label']],
+    layout: { 'icon-image': 'receiver-antenna', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
 }
 
-export default function MapView({ station, points, track, selectedHex, lastKnown, pan, historyTracks, onSelect, followKey, onFollow, onStopFollowing, referenceRoute, airports, onAirportSelect, airportRunways, selectedAirport, airportMETAR, onViewport, chartPoint, replaying }) {
+export default function MapView({ station, points, track, selectedHex, lastKnown, pan, historyTracks, onSelect, followKey, onFollow, onStopFollowing, referenceRoute, airports, onAirportSelect, airportRunways, selectedAirport, airportMETAR, onViewport, chartPoint, replaying, onReceiverSelect }) {
   const element = useRef(null);
   const windCanvas = useRef(null);
   const radar = useRef(null);
   const current = useRef(null);
-  current.current = { historyTracks, onSelect, followKey, onFollow, onStopFollowing, onAirportSelect, onViewport, replaying };
+  current.current = { historyTracks, onSelect, followKey, onFollow, onStopFollowing, onAirportSelect, onViewport, replaying, onReceiverSelect };
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -247,8 +269,9 @@ export default function MapView({ station, points, track, selectedHex, lastKnown
     const sources = Object.fromEntries(['planes', 'history', 'track', 'receiver', 'last-known', 'chart-point', 'airports', 'route-airports', 'airport-runways'].map((id) => [id, collection()]));
     const icon = aircraftImage();
     const tower = towerImage();
+    const antenna = antennaImage();
     const airportByKey = new Map();
-    map.on('style.load', () => addRadarLayers(map, sources, icon, tower));
+    map.on('style.load', () => addRadarLayers(map, sources, icon, tower, antenna));
     function update(id, data) {
       sources[id] = data;
       map.getSource(id)?.setData(data);
@@ -291,7 +314,7 @@ export default function MapView({ station, points, track, selectedHex, lastKnown
 
     map.on('mousemove', ({ point }) => {
       const hit = map.getLayer('planes') && map.queryRenderedFeatures(point, { layers: hoverLayers })[0];
-      map.getCanvas().style.cursor = hit && (hit.layer.id === 'planes' || airportLayers.includes(hit.layer.id)) ? 'pointer' : '';
+      map.getCanvas().style.cursor = hit && (hit.layer.id === 'planes' || hit.layer.id === 'receiver' || airportLayers.includes(hit.layer.id)) ? 'pointer' : '';
       if (!hit?.properties.label) return popup.remove();
       const [lng, lat] = hit.geometry.coordinates;
       popup.setLngLat([nearestLongitude(map.unproject(point).lng, lng), lat]).setText(hit.properties.label);
@@ -301,6 +324,7 @@ export default function MapView({ station, points, track, selectedHex, lastKnown
     const hitBox = ({ x, y }) => [[x - 9, y - 9], [x + 9, y + 9]];
     map.on('click', ({ point }) => {
       if (!map.getLayer('planes')) return;
+      if (map.queryRenderedFeatures(point, { layers: ['receiver'] }).length) return current.current.onReceiverSelect?.();
       const hits = map.queryRenderedFeatures(hitBox(point), { layers: pickLayers });
       const plane = hits.find(({ layer }) => layer.id === 'planes');
       const position = plane && planes.get(plane.properties.key)?.point;
@@ -336,14 +360,15 @@ export default function MapView({ station, points, track, selectedHex, lastKnown
   }, []);
 
   const stationID = station?.id;
+  const stationName = station?.name;
   const lat = station?.samples.receiver?.lat, lon = station?.samples.receiver?.lon;
   useEffect(() => {
     const r = radar.current;
     if (!r) return;
     r.centered = Number.isFinite(lat) && Number.isFinite(lon);
-    r.update('receiver', r.centered ? receiverData(lon, lat) : collection());
+    r.update('receiver', r.centered ? receiverData(lon, lat, stationName) : collection());
     if (r.centered) r.map.jumpTo({ center: [lon, lat], zoom: 7 });
-  }, [stationID, lat, lon]);
+  }, [stationID, stationName, lat, lon]);
 
   useEffect(() => {
     const r = radar.current;

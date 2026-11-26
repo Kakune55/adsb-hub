@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CoverageScatter, FlightCurves, ReplayControl } from './RadarAnalysis.jsx';
+import { ReceiverCoverage, ReceiverDiagnostics } from './ReceiverDiagnostics.jsx';
 import { inViewport, replayPositions, samplesForReplay, stationObservation } from './radarAnalysis.js';
 import { createRoot } from 'react-dom/client';
 import MapView from './MapView.jsx';
@@ -98,6 +99,9 @@ function App() {
   const [stationID, setStationID] = useState('');
   const [selection, setSelection] = useState(null);
   const [selectedAirport, setSelectedAirport] = useState(null);
+  const [showReceiver, setShowReceiver] = useState(false);
+  const [receiverHours, setReceiverHours] = useState(6);
+  const [showReceiverCoverage, setShowReceiverCoverage] = useState(false);
   const detailsID = selectedAirport?.id || selectedAirport?.icao;
   const airportDetails = usePoll(detailsID ? `airports/details?${new URLSearchParams({ id: detailsID })}` : null, 0)?.data;
   const airportICAO = selectedAirport?.icao;
@@ -120,6 +124,8 @@ function App() {
   const airports = usePoll('airports', 0)?.data ?? emptyPoints;
   const stations = receivers?.data ?? [];
   const station = stations.find(({ id }) => id === stationID) ?? stations[0];
+  const receiverHistory = usePoll(showReceiver && station ? `receivers/history?${new URLSearchParams({ receiver_id: station.id, hours: receiverHours })}` : null, 60000);
+  const receiverCoverage = usePoll(showReceiver && showReceiverCoverage && station ? `receivers/coverage?${new URLSearchParams({ receiver_id: station.id, hours: receiverHours })}` : null, 0);
   const live = useLiveStream(station?.id);
   const serverNow = live?.data && Date.parse(live.data.server_time) + Math.max(0, clock - live.receivedAt);
   const points = live?.data?.points.filter((p) => Date.parse(p.position_at) > serverNow - live.data.max_age_seconds * 1000) ?? emptyPoints;
@@ -169,6 +175,7 @@ function App() {
   }, [selectedPoint]);
 
   function select(point, reposition, historical = false) {
+    setShowReceiver(false);
     setSelectedAirport(null);
     setChartPoint(null);
     const keepFollowing = !historical && followKey === `${point.receiver_id}/${point.hex}`;
@@ -179,6 +186,7 @@ function App() {
 
   function toggleFollow(point) {
     if (replaying) return;
+    setShowReceiver(false);
     setSelectedAirport(null);
     const key = `${point.receiver_id}/${point.hex}`;
     setSelection(point);
@@ -186,10 +194,19 @@ function App() {
   }
 
   function selectAirport(airport, locate = false) {
+    setShowReceiver(false);
     setSelectedAirport(airport);
     setChartPoint(null);
     setFollowKey(null);
     if (locate) setPan({ lat: airport.lat, lon: airport.lon });
+  }
+
+  function selectReceiver() {
+    if (!showReceiver) setShowReceiverCoverage(false);
+    setShowReceiver(true);
+    setSelectedAirport(null);
+    setFollowKey(null);
+    setChartPoint(null);
   }
 
   return <main className="radar">
@@ -198,7 +215,7 @@ function App() {
       pan={pan} historyTracks={replaying ? emptyPoints : routes} onSelect={(point, historical) => select(point, false, historical)}
       followKey={followKey} onFollow={toggleFollow} onStopFollowing={() => setFollowKey(null)} referenceRoute={referenceRoute}
       airports={airports} onAirportSelect={selectAirport} airportRunways={airportDetails?.runways} selectedAirport={selectedAirport} airportMETAR={mapMETAR}
-      onViewport={setViewport} chartPoint={chartPoint} replaying={Boolean(replaying)} />
+      onViewport={setViewport} chartPoint={chartPoint} replaying={Boolean(replaying)} onReceiverSelect={selectReceiver} />
       {replaying ? <ReplayControl replay={{ ...replaying, at: replayAt }} onTime={setReplayAt} onStop={stopReplay} /> :
         <AircraftSearch stationID={station?.id} onPick={(match) => select(points.find(({ hex }) => hex === match.hex) ?? match, true)} />}
       <div className="altitude-legend" aria-label="气压高度色标，单位英尺">
@@ -206,9 +223,11 @@ function App() {
         <div className="altitude-ticks"><span>0</span><span>10k</span><span>20k</span><span>30k</span><span>40k+</span></div>
       </div>
     </section>
-    <aside className="focus-panel" aria-label={selectedAirport ? '机场详情' : '飞机详情'}>
+    <aside className="focus-panel" aria-label={showReceiver ? '基站详情' : selectedAirport ? '机场详情' : '飞机详情'}>
       <div className="radar-brand"><span className="brand-icon" aria-hidden="true" />ADS-B <b>Hub</b></div>
-      {selectedAirport ? <AirportDetails airport={selectedAirport} receiver={station?.samples.receiver}
+      {showReceiver ? <ReceiverDetails station={station} history={receiverHistory} hours={receiverHours}
+        coverage={receiverCoverage} coverageOpen={showReceiverCoverage} onCoverage={setShowReceiverCoverage}
+        onHours={setReceiverHours} onClose={() => setShowReceiver(false)} /> : selectedAirport ? <AirportDetails airport={selectedAirport} receiver={station?.samples.receiver}
         activity={points} onSelectAircraft={(point) => { if (replaying) stopReplay(); select(point, true); }}
         details={airportDetails} metar={metar} taf={taf} onShowRunways={() => setPan({ lat: selectedAirport.lat, lon: selectedAirport.lon, zoom: 12 })}
         onClose={() => setSelectedAirport(null)} /> : <AircraftDetails point={focused} following={Boolean(followKey)} isLive={Boolean(selectedPoint)}
@@ -216,11 +235,11 @@ function App() {
         referenceRoute={referenceRoute} onLocateAirport={(airport) => selectAirport(airports.find((a) => a.icao === airport.icao) ?? airport, true)}
         onFollow={replaying ? null : followKey ? () => setFollowKey(null) : selectedPoint ? () => toggleFollow(selectedPoint) : null}
         onClose={selection ? () => { setFollowKey(null); setSelection(null); setChartPoint(null); } : null} />}
-      {!selectedAirport && selection && curvePoints.length > 0 && <>
+      {!showReceiver && !selectedAirport && selection && curvePoints.length > 0 && <>
         {!replaying && curvePoints.length > 1 && <button className="primary follow-button" type="button" onClick={() => startReplay('single', [{ hex: selection.hex, segments: [curvePoints] }])}>单机回放</button>}
         <FlightCurves key={`${selection.hex}/${replaying?.mode ?? 'live'}`} points={curvePoints} onSample={setChartPoint} />
       </>}
-      {!selectedAirport && track?.error && <p className="notice" role="status">航迹获取失败</p>}
+      {!showReceiver && !selectedAirport && track?.error && <p className="notice" role="status">航迹获取失败</p>}
     </aside>
     <aside className="radar-panel" aria-label="雷达站与附近飞机">
       <section className="station-panel">
@@ -232,6 +251,7 @@ function App() {
           </select>
           <span className={`pill ${station?.fresh && !receivers?.error ? 'good' : ''}`}><i />{receivers?.error ? '异常' : station?.fresh ? '在线' : '暂无上报'}</span>
         </div>
+        {station && <button type="button" className="analysis-button station-detail-button" aria-pressed={showReceiver} onClick={selectReceiver}>基站详情</button>}
         <dl className="metrics">
           <div><dt>最近上报</dt><dd>{timeLabel(station?.last_sample_at)}</dd></div>
           <div><dt>报文 / 秒</dt><dd>{measure(station?.samples.stats?.messages_per_second)}</dd></div>
@@ -262,6 +282,57 @@ function App() {
         </div>} />
     </aside>
   </main>;
+}
+
+function ReceiverDetails({ station, history, hours, onHours, onClose, coverage, coverageOpen, onCoverage }) {
+  const stats = station?.samples.stats;
+  const status = station?.samples.status;
+  const reading = history?.data;
+  const points = useMemo(() => reading?.readings.filter(({ rate }) => Number.isFinite(rate)) ?? emptyPoints, [reading]);
+  const { total, peak, dots, scale } = useMemo(() => {
+    let total = 0, peak = 0;
+    for (const { rate } of points) { total += rate; peak = Math.max(peak, rate); }
+    const from = Date.parse(reading?.from), duration = Date.parse(reading?.to) - from;
+    const scale = Math.max(10, Math.ceil(peak / 10) * 10);
+    const dots = points.map(({ at, rate }) => {
+      const x = (32 + 200 * Math.max(0, Date.parse(at) - from) / duration).toFixed(2);
+      const y = (76 - 62 * rate / scale).toFixed(2);
+      return `M${x},${y}h.01`;
+    }).join(' ');
+    return { total, peak, dots, scale };
+  }, [reading, points]);
+  return <section className="aircraft-details receiver-details">
+    <header><div><h1>{station?.name || '接收基站'}</h1>
+      <span className={`target-state${station?.fresh ? ' is-live' : ''}`}>{station?.fresh ? '在线' : '暂无上报'}</span></div>
+      <button type="button" className="icon-button" onClick={onClose} aria-label="关闭基站详情">×</button>
+    </header>
+    <section className="detail-section" aria-label="当前接收质量"><h2>当前接收质量</h2><dl className="metrics">
+      <div><dt>有效报文率</dt><dd>{measure(stats?.messages_per_second, '条/s')}</dd></div>
+      <div><dt>增益</dt><dd>{measure(stats?.gain_db, 'dB')}</dd></div>
+      <div><dt>信号</dt><dd>{measure(stats?.signal_dbfs, 'dBFS')}</dd></div>
+      <div><dt>噪声</dt><dd>{measure(stats?.noise_dbfs, 'dBFS')}</dd></div>
+      <div><dt>估算信噪比</dt><dd>{measure(stats?.signal_dbfs != null && stats?.noise_dbfs != null ? stats.signal_dbfs - stats.noise_dbfs : null, 'dB')}</dd></div>
+      <div><dt>有位置目标</dt><dd>{measure(status?.aircraft_with_pos)}</dd></div>
+      <div><dt>无位置目标</dt><dd>{measure(status?.aircraft_without_pos)}</dd></div>
+      <div className="wide"><dt>最近上报</dt><dd>{timeLabel(station?.last_sample_at)}</dd></div>
+    </dl></section>
+    <section className="detail-section flight-curves" aria-label="报文速率历史"><h2>报文速率历史</h2>
+      <div className="analysis-actions">{[1, 6, 24].map((n) => <button key={n} type="button" className="analysis-button" aria-pressed={hours === n} onClick={() => onHours(n)}>{n} 小时</button>)}</div>
+      {points.length ? <>
+        <dl className="metrics"><div><dt>平均报文率</dt><dd>{measure(total / points.length, '条/s')}</dd></div>
+          <div><dt>采样峰值</dt><dd>{measure(peak, '条/s')}</dd></div></dl>
+        <svg viewBox="0 0 240 88" role="img" aria-label="有效报文速率时间散点图">
+          <path d="M32 14V76H232 M32 14H232 M32 45H232" className="analysis-grid" />
+          <path d={dots} className="curve-line receiver-rate-dots" />
+          <g className="receiver-rate-axis" textAnchor="end"><text x="28" y="17">{scale}</text><text x="28" y="48">{scale / 2}</text><text x="28" y="79">0</text></g>
+        </svg>
+        <div className="receiver-rate-time"><time>{timeLabel(reading.from)}</time><time>{timeLabel(reading.to)}</time></div>
+        <p className="analysis-caption">{points.length} 个分钟采样 · 每点为该分钟最后一次上报的速率</p>
+      </> : <p className="analysis-caption" role="status">{history?.error ? '历史数据加载失败' : reading ? '此时段无报文速率采样' : '加载中…'}</p>}
+    </section>
+    {reading && <ReceiverDiagnostics history={reading} />}
+    <ReceiverCoverage result={coverage} onLoad={onCoverage} loading={coverageOpen} />
+  </section>;
 }
 
 function AirportDetails({ airport, receiver, details, metar, taf, onShowRunways, onClose, activity, onSelectAircraft }) {

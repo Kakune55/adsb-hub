@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -48,7 +47,6 @@ func Run(ctx context.Context, cfg Config) error {
 }
 
 func receive(ctx context.Context, out chan<- event.Event, record event.Event) {
-	record.ID = rand.Text()
 	select {
 	case out <- record:
 	case <-ctx.Done():

@@ -1,0 +1,4 @@
+services:
+  postgres:
+    image: adsb-postgres:18.7-timescale2.32.1
+    command: [postgres, -c, listen_addresses=0.0.0.0, -c, shared_preload_libraries=timescaledb, -c, timescaledb.telemetry_level=off]

@@ -75,6 +75,8 @@ func Run(ctx context.Context, cfg Config, assets fs.FS) error {
 	mux.HandleFunc("GET /api/v1/airports/details", airportDetails())
 	mux.HandleFunc("GET /api/v1/airports/weather", airportWeather("https://aviationweather.gov/api/data/"))
 	mux.HandleFunc("GET /api/v1/receivers", a.receivers)
+	mux.HandleFunc("GET /api/v1/receivers/history", a.receiverHistory)
+	mux.HandleFunc("GET /api/v1/receivers/coverage", a.receiverCoverage)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	mux.Handle("GET /", http.FileServerFS(assets))
 
@@ -166,7 +168,7 @@ func (a api) liveSnapshot(ctx context.Context, id string) (liveFrame, error) {
 		query += ` AND receiver_id = $3`
 		args = append(args, id)
 	}
-	query += ` ORDER BY receiver_id, hex, position_at DESC, ingested_at DESC, event_id COLLATE "C" DESC`
+	query += ` ORDER BY receiver_id, hex, position_at DESC, ingested_at DESC, ` + pointEventID + ` COLLATE "C" DESC`
 	points, err := queryPoints(ctx, a.db, query, args...)
 	return liveFrame{Points: points, ServerAt: now, MaxAgeSec: int(a.liveAge / time.Second)}, err
 }
@@ -214,7 +216,7 @@ func (a api) aircraft(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "provide receiver_id, q and an increasing RFC3339 from/to range", http.StatusBadRequest)
 		return
 	}
-	matches, err := queryPoints(r.Context(), a.db, `SELECT `+pointColumns+` FROM (
+	matches, err := queryPoints(r.Context(), a.db, `SELECT * FROM (
 		SELECT DISTINCT ON (hex) `+pointColumns+` FROM position_points
 		WHERE receiver_id = $1 AND position_at >= $2 AND position_at < $3
 		AND (strpos(hex, $4) > 0 OR strpos(lower(flight), $4) > 0)
@@ -239,7 +241,7 @@ func (a api) trails(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.Query(r.Context(), `SELECT hex, lat, lon, alt_baro, on_ground,
 		flight, gs, track, position_at, position_at_approximate, (telemetry->>'baro_rate')::int
 		FROM position_points WHERE receiver_id = $1 AND position_at >= $2 AND position_at < $3
-		ORDER BY hex, position_at, event_id`, id, from, to)
+		ORDER BY hex, position_at, event_id, event_sequence`, id, from, to)
 	if err != nil {
 		dbError(w, err)
 		return

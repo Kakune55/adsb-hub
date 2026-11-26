@@ -58,7 +58,7 @@ func save(ctx context.Context, db *pgxpool.Pool, id string, records []event.Even
 		if p := record.Position; p != nil {
 			batch.Queue(`INSERT INTO position_points
 				(receiver_id, event_id, hex, flight, lat, lon, alt_baro, on_ground, gs, track, position_at, position_at_approximate, telemetry)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (receiver_id, event_id) DO NOTHING
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING
 				RETURNING position_at, ingested_at`,
 				id, record.ID, p.Hex, p.Flight, p.Lat, p.Lon, p.AltBaro, p.OnGround, p.GroundSpeed, p.Track, p.At, p.ApproximateAt, p.Telemetry)
 		} else {
@@ -102,8 +102,11 @@ func save(ctx context.Context, db *pgxpool.Pool, id string, records []event.Even
 	return points, nil
 }
 
+const pointEventID = `(CASE WHEN event_sequence IS NULL THEN event_id
+	ELSE event_id || ':' || lpad(event_sequence::text, 18, '0') END)`
+
 const pointColumns = `receiver_id, hex, flight, lat, lon, alt_baro, on_ground, gs, track,
-	position_at, position_at_approximate, ingested_at, event_id, telemetry`
+	position_at, position_at_approximate, ingested_at, ` + pointEventID + ` AS event_id, telemetry`
 
 func queryPoints(ctx context.Context, db *pgxpool.Pool, query string, args ...any) ([]Point, error) {
 	rows, err := db.Query(ctx, query, args...)
